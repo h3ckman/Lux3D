@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "lux3d-triposr-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "C entry point for TripoSR on wgpu: a photo or model input in, a triplane and mesh out."
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = []
+# The GPU backend, which the library needs to run. It's opt-in so that
+# workspace-wide commands (upstream's CPU `cargo check --workspace`) don't turn
+# on wgpu; without it `lux3d_triposr_open` fails with that reason.
+wgpu = ["candle-core/wgpu", "lux3d-core/wgpu"]
+
+[dependencies]
+candle-core.workspace = true
+# The TripoSR-only build: no other models, no downloader, no C++ mesh libraries.
+lux3d-core = { path = "../lux3d-core", default-features = false }

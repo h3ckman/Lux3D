@@ -1,5 +1,7 @@
+#[cfg(any(test, feature = "all-models"))]
+use candle_core::Shape;
 use candle_core::quantized::{GgmlDType, QMatMul, QTensor};
-use candle_core::{DType, Device, Result as CandleResult, Shape, Tensor};
+use candle_core::{DType, Device, Result as CandleResult, Tensor};
 use candle_nn::Module;
 
 use crate::weights::VarBuilder;
@@ -17,6 +19,7 @@ thread_local! {
 }
 
 /// Run `f` with dense-F32 dequantization forced for [`Linear`] construction.
+#[cfg(feature = "all-models")]
 pub(crate) fn with_force_dense_f32<T>(f: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
@@ -61,6 +64,13 @@ pub(crate) fn device_prefers_f16_compute(device: &Device) -> bool {
             return forced;
         }
     }
+    device_supports_f16_compute(device)
+}
+
+/// True when the device has native F16 math, ignoring the dense-DiT override
+/// (`LUX3D_TRELLIS2_F16_BLOCK`): CUDA, Vulkan `shaderFloat16`, WGPU
+/// `SHADER_F16`.
+pub(crate) fn device_supports_f16_compute(device: &Device) -> bool {
     if device.is_cuda() {
         return true;
     }
@@ -158,6 +168,7 @@ fn wgpu_shader_f16_supported(_device: &candle_core::WgpuDevice) -> bool {
 /// the dequantized vector back to the expected shape. The regular
 /// [`VarBuilder::get`] path is tried first, so safetensors loading is
 /// unchanged.
+#[cfg(any(test, feature = "all-models"))]
 pub(crate) fn get_weight_shaped(
     vb: &VarBuilder,
     shape: impl Into<Shape>,
@@ -204,12 +215,14 @@ enum LinearInner {
     Quant {
         weight: QMatMul,
         bias: Option<Tensor>,
+        #[cfg(feature = "all-models")]
         in_dim: usize,
         out_dim: usize,
     },
 }
 
 impl Linear {
+    #[cfg(feature = "all-models")]
     pub(crate) fn in_dim(&self) -> usize {
         match &self.inner {
             LinearInner::Dense(l) | LinearInner::DenseF16(l) => l.weight().dim(1).unwrap_or(0),
@@ -217,6 +230,7 @@ impl Linear {
         }
     }
 
+    #[cfg(feature = "all-models")]
     pub(crate) fn out_dim(&self) -> usize {
         match &self.inner {
             LinearInner::Dense(l) | LinearInner::DenseF16(l) => l.weight().dim(0).unwrap_or(0),
@@ -226,6 +240,7 @@ impl Linear {
 
     /// Storage dtype of the layer's parameters. Packed QMatMul layers report
     /// F32 because their kernels consume and return F32 activations.
+    #[cfg(feature = "all-models")]
     pub(crate) fn dtype(&self) -> DType {
         match &self.inner {
             LinearInner::Dense(l) | LinearInner::DenseF16(l) => l.weight().dtype(),
@@ -429,6 +444,7 @@ fn quantized_linear(
         inner: LinearInner::Quant {
             weight: QMatMul::from_qtensor(qt)?,
             bias,
+            #[cfg(feature = "all-models")]
             in_dim,
             out_dim,
         },
@@ -478,11 +494,13 @@ pub(crate) fn linear_fwd(l: &Linear, xs: &Tensor) -> CandleResult<Tensor> {
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug)]
 pub(crate) struct LayerScale {
     gamma: Tensor,
 }
 
+#[cfg(feature = "all-models")]
 impl LayerScale {
     pub(crate) fn new(vb: VarBuilder, dim: usize) -> CandleResult<Self> {
         Ok(Self {
@@ -491,18 +509,21 @@ impl LayerScale {
     }
 }
 
+#[cfg(feature = "all-models")]
 impl Module for LayerScale {
     fn forward(&self, xs: &Tensor) -> CandleResult<Tensor> {
         xs.broadcast_mul(&self.gamma)
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug)]
 pub(crate) struct Mlp {
     fc1: Linear,
     fc2: Linear,
 }
 
+#[cfg(feature = "all-models")]
 impl Mlp {
     pub(crate) fn new(vb: VarBuilder, dim: usize) -> CandleResult<Self> {
         Ok(Self {
@@ -512,6 +533,7 @@ impl Mlp {
     }
 }
 
+#[cfg(feature = "all-models")]
 impl Module for Mlp {
     fn forward(&self, xs: &Tensor) -> CandleResult<Tensor> {
         let xs = linear_fwd(&self.fc1, xs)?.gelu_erf()?;

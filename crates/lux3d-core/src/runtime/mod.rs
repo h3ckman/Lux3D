@@ -1,23 +1,34 @@
 use std::{
     collections::HashMap,
+    sync::{Arc, Mutex},
+};
+#[cfg(feature = "all-models")]
+use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use candle_core::{DType, Device, DeviceLocation, Tensor};
-#[cfg(feature = "vision-preproc")]
+#[cfg(feature = "all-models")]
+use candle_core::{DType, Tensor};
+use candle_core::{Device, DeviceLocation};
+#[cfg(all(feature = "all-models", feature = "vision-preproc"))]
 use image::DynamicImage;
+#[cfg(feature = "all-models")]
 use image::imageops::FilterType;
 
+#[cfg(feature = "all-models")]
 mod aliked;
 mod attention_math;
+#[cfg(feature = "all-models")]
 mod keypoints;
 mod nn_blocks;
+#[cfg(feature = "all-models")]
 mod npy;
+#[cfg(feature = "all-models")]
 mod superpoint;
+#[cfg(feature = "all-models")]
 mod vggt_keypoints;
 
 /// Re-exported so the weights module (and its tests) can reshape GGUF-stored
@@ -80,49 +91,85 @@ pub(crate) fn log_wgpu_alloc(device: &Device, label: &str) {
     }
 }
 
+#[cfg(feature = "all-models")]
 mod path_utils;
+#[cfg(feature = "all-models")]
 mod pi3_decoder;
+#[cfg(feature = "all-models")]
 mod pi3_encoder;
+#[cfg(feature = "all-models")]
 mod pi3_heads;
+#[cfg(feature = "all-models")]
 mod pi3x;
+#[cfg(feature = "all-models")]
 pub(crate) mod point_camera_ops;
 mod resampling;
+#[cfg(feature = "all-models")]
 mod rmbg;
+#[cfg(feature = "all-models")]
 mod rmbg2;
+#[cfg(feature = "all-models")]
 mod trellis2;
+#[cfg(feature = "all-models")]
 mod trellis2_blocks;
+#[cfg(feature = "all-models")]
 mod trellis2_dino;
+#[cfg(feature = "all-models")]
 mod trellis2_dit;
+#[cfg(feature = "all-models")]
 mod trellis2_mesh;
+#[cfg(feature = "all-models")]
 mod trellis2_sampler;
+#[cfg(feature = "all-models")]
 mod trellis2_shape_enc;
+#[cfg(feature = "all-models")]
 mod trellis2_sparse;
+#[cfg(feature = "all-models")]
 mod trellis2_ss_dec;
+#[cfg(feature = "all-models")]
 mod trellis2_tex;
+#[cfg(feature = "all-models")]
 mod trellis2_texture;
+#[cfg(feature = "all-models")]
 mod trellis2_vae;
+#[cfg(feature = "all-models")]
 mod triposg;
+#[cfg(feature = "all-models")]
 mod triposg_dino;
+#[cfg(feature = "all-models")]
 mod triposg_dit;
+#[cfg(feature = "all-models")]
 mod triposg_field;
+#[cfg(feature = "all-models")]
 mod triposg_flash;
+#[cfg(feature = "all-models")]
 mod triposg_text;
+#[cfg(feature = "all-models")]
 mod triposg_vae;
 mod triposr;
 mod triposr_field;
+#[cfg(feature = "all-models")]
 mod vggt;
+#[cfg(feature = "all-models")]
 mod vggt_auto_query;
+#[cfg(feature = "all-models")]
 mod vggt_dpt;
+#[cfg(feature = "all-models")]
 mod vggt_track;
 mod vision_preproc;
 
+#[cfg(feature = "all-models")]
 pub(crate) use pi3x::prepare_pi3x_inputs_with_stage;
+#[cfg(feature = "all-models")]
 pub use pi3x::{
     Pi3xInferenceOutput, Pi3xInjectConditions, Pi3xPipeline, Pi3xPreparedInputs, Pi3xVoOutput,
     Pi3xVoPipeline,
 };
+#[cfg(feature = "all-models")]
 pub use rmbg::{RmbgConfig, RmbgModel};
+#[cfg(feature = "all-models")]
 pub use rmbg2::{Rmbg2Config, Rmbg2Model, Rmbg2Outputs};
+#[cfg(feature = "all-models")]
 pub use trellis2::{
     TRELLIS2_CASCADE_1536_TARGET_RESOLUTION, TRELLIS2_CASCADE_HR_RESOLUTION,
     TRELLIS2_CASCADE_LR_RESOLUTION, TRELLIS2_CASCADE_UPSAMPLE_TIMES, TRELLIS2_SHAPE_SLAT_MEAN,
@@ -134,46 +181,59 @@ pub use trellis2::{
     Trellis2TexturedMesh, build_trellis2_textured_mesh, build_trellis2_textured_mesh_snapped,
     quantize_hr_coords, quantize_hr_coords_with_stop, resolve_stage_params,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_blocks::{
     Trellis2AdaLn, Trellis2CrossAttention, Trellis2DenseBlock, Trellis2FeedForward,
     Trellis2QkRmsNorm, Trellis2Rope3d, Trellis2SelfAttention, Trellis2SparseBlock,
     Trellis2TimestepEmbedder, chunk_modulation, cubic_token_coords, timestep_embedding,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_dino::{Trellis2Dino, Trellis2DinoConfig};
+#[cfg(feature = "all-models")]
 pub use trellis2_dit::{Trellis2SlatConfig, Trellis2SlatDit, Trellis2SsConfig, Trellis2SsDit};
+#[cfg(feature = "all-models")]
 pub use trellis2_mesh::{
     DualGridFields, DualGridMesh, flexible_dual_grid_to_mesh,
     flexible_dual_grid_to_mesh_auto_split, softplus_stable,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_sampler::{
     Trellis2SampleTrace, Trellis2SamplerParams, guided_velocity, pred_to_xstart, sample_dense,
     sample_sparse, ss_t_schedule, v_to_xstart_eps, xstart_to_pred,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_shape_enc::{
     Trellis2ShapeEncoder, Trellis2ShapeEncoderConfig, Trellis2ShapeSlat, concat_dual_grid_input,
     load_trellis2_shape_encoder_from_stage_file,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_sparse::{
     Channel2SpatialOutput, CoordMap, SparseConv3d, Spatial2ChannelOutput, channel_to_spatial,
     kernel_offset_delta, repeat_channels, sparse_cross_attention, sparse_self_attention,
     spatial_to_channel,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_ss_dec::{Trellis2SsDecoder, Trellis2SsDecoderConfig, occupancy_coords};
+#[cfg(feature = "all-models")]
 pub use trellis2_tex::{
     PbrAttrSampler, TexDecodeOutput, Trellis2PbrLayout, Trellis2TexDecoder, Trellis2TexDit,
     concat_tex_input, pbr_attrs_from_raw, query_vertex_attrs, query_vertex_attrs_in_aabb,
     query_vertex_colors, split_pbr_attrs,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_texture::{
     TRELLIS2_SHAPE_ENC_STAGE_REL, Trellis2TexturingOptions, Trellis2TexturingOutput,
     load_trellis2_shape_encoder_from_model_assets, preprocess_mesh_for_texturing,
     synthesize_tex_guide_subs,
 };
+#[cfg(feature = "all-models")]
 pub use trellis2_vae::{
     ShapeVaeBlockTrace, ShapeVaeDecodeOutput, Trellis2ShapeVaeConfig, Trellis2ShapeVaeDecoder,
     decode_shape_mesh, dual_grid_fields,
 };
+#[cfg(feature = "all-models")]
 pub(crate) use triposg::TRIPOSG_LATENT_CHANNELS;
+#[cfg(feature = "all-models")]
 pub use triposg::{
     TRIPOSG_SCRIBBLE_CONFIDENCE, TRIPOSG_SCRIBBLE_DEFAULT_DIR, TRIPOSG_SCRIBBLE_DENSE_OCTREE_DEPTH,
     TRIPOSG_SCRIBBLE_HIERARCHICAL_OCTREE_DEPTH, TRIPOSG_SCRIBBLE_MODEL_DIR_ENV,
@@ -183,39 +243,53 @@ pub use triposg::{
     TripoSgScribbleRunOptions, repeat_interleave_batch, resolve_triposg_scribble_model_dir,
     resolve_triposg_scribble_model_source,
 };
+#[cfg(feature = "all-models")]
 pub use triposg_dino::TripoSgDinoEncoder;
+#[cfg(feature = "all-models")]
 pub use triposg_dit::{
     RectifiedFlowSchedule, SCHEDULER_NUM_TRAIN_TIMESTEPS, SCHEDULER_SHIFT, TripoSgDiT,
     TripoSgTransformerConfig, denoise, denoise_dual_with_schedule, denoise_with_schedule,
 };
+#[cfg(feature = "all-models")]
 pub use triposg_field::{TripoSgSdfGrid, hierarchical_sdf_grid};
+#[cfg(feature = "all-models")]
 pub use triposg_flash::{
     TripoSgDmcMesh, TripoSgFlashGrid, compact_dmc_mesh, flash_dual_marching_cubes,
     flash_resolutions, flash_sdf_grid,
 };
+#[cfg(feature = "all-models")]
 pub use triposg_text::{ClipBpeTokenizer, TripoSgClipTextEncoder};
+#[cfg(feature = "all-models")]
 pub use triposg_vae::{
     TripoSgLatentDistribution, TripoSgVaeConfig, TripoSgVaeDecoder, TripoSgVaeEncoder,
     sample_point_features, sample_point_features_with_indices,
 };
 pub(crate) use triposr::prepare_triposr_inputs_with_stage;
-pub use triposr::{TripoInferenceOutput, TripoMeshBuffers, TripoPreparedInputs, TripoSrPipeline};
+pub use triposr::{
+    TripoInferenceOutput, TripoMeshBuffers, TripoPreparedInputs, TripoSrOptions, TripoSrPipeline,
+    TripoSrPrecision, TripoSrResidency,
+};
+#[cfg(feature = "all-models")]
 pub use vggt::{
     VggtAggregatorOutput, VggtDebugTaps, VggtInferenceOutput, VggtPipeline, VggtPreparedInputs,
     VggtRunOptions, merge_vggt_inference_outputs,
 };
+#[cfg(feature = "all-models")]
 pub use vggt_auto_query::{
     DEFAULT_MAX_QUERY_PTS, DEFAULT_QUERY_FRAME_NUM, VggtAutoQueryOptions, VggtAutoTrackResult,
 };
+#[cfg(feature = "all-models")]
 pub use vggt_keypoints::{
     ALIKED_WEIGHTS_ENV, KEYPOINT_WEIGHTS_DIR, SUPERPOINT_WEIGHTS_ENV, VggtKeypointDetectors,
     VggtKeypointOptions, VggtKeypointSource,
 };
+#[cfg(feature = "all-models")]
 pub use vggt_track::{
     VggtTrackHead, VggtTrackQuery, VggtTrackResult, bilinear_sample_features,
     expected_track_head_tensor_names,
 };
 
+#[cfg(feature = "all-models")]
 use crate::{
     CanonicalWeightSetPaths, ModelAssetOptions, ModelFamily, Result,
     contracts::SpatialSize,
@@ -244,6 +318,7 @@ impl<T> DeviceLocalCache<T> {
     /// Drop every cached bundle. Callers that need to free a whole-model
     /// stage (for example before a decode path that only needs the VAE) must
     /// also ensure no `Arc` clone is still alive.
+    #[cfg(feature = "all-models")]
     pub(super) fn clear(&self) {
         self.bundles
             .lock()
@@ -280,6 +355,7 @@ impl<T> DeviceLocalCache<T> {
     }
 }
 
+#[cfg(feature = "all-models")]
 fn cast_tensor_to_f32(tensor: &Tensor) -> candle_core::Result<Tensor> {
     if tensor.dtype() == DType::F32 {
         Ok(tensor.clone())
@@ -288,6 +364,7 @@ fn cast_tensor_to_f32(tensor: &Tensor) -> candle_core::Result<Tensor> {
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug)]
 struct Pi3ModelBundle {
     encoder: pi3_encoder::Pi3DinoEncoder,
@@ -300,6 +377,7 @@ struct Pi3ModelBundle {
     camera_head: pi3_heads::CameraHead,
 }
 
+#[cfg(feature = "all-models")]
 impl Pi3ModelBundle {
     fn load(weights: &CanonicalWeightSetPaths, device: &Device) -> Result<Self> {
         let vb = unsafe {
@@ -354,6 +432,7 @@ impl Pi3ModelBundle {
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug, Clone)]
 pub struct Pi3PreparedInputs {
     pub interval: usize,
@@ -363,6 +442,7 @@ pub struct Pi3PreparedInputs {
     pub normalized_frames: Tensor,
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug, Clone)]
 pub struct Pi3InferenceOutput {
     pub local_points: Tensor,
@@ -373,6 +453,7 @@ pub struct Pi3InferenceOutput {
     pub rgb_frames: Tensor,
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug, Clone)]
 pub struct Pi3Pipeline {
     pub weights: CanonicalWeightSetPaths,
@@ -383,6 +464,7 @@ pub struct Pi3Pipeline {
     bundle_cache: Arc<DeviceLocalCache<Pi3ModelBundle>>,
 }
 
+#[cfg(feature = "all-models")]
 impl Pi3Pipeline {
     pub fn load(model_assets: ModelAssetOptions) -> Result<Self> {
         Ok(Self {
@@ -688,6 +770,7 @@ impl Pi3Pipeline {
     }
 }
 
+#[cfg(feature = "all-models")]
 pub(crate) fn prepare_pi3_inputs_with_stage(
     stage: &Pi3PreprocessStage,
     source: &Path,
@@ -829,6 +912,7 @@ pub(crate) fn prepare_pi3_inputs_with_stage(
     })
 }
 
+#[cfg(feature = "all-models")]
 fn default_interval_for(source: &Path) -> usize {
     match source.extension().and_then(|ext| ext.to_str()) {
         Some(ext) if ext.eq_ignore_ascii_case("mp4") => 10,
@@ -836,11 +920,13 @@ fn default_interval_for(source: &Path) -> usize {
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug)]
 struct TempFrameDir {
     path: PathBuf,
 }
 
+#[cfg(feature = "all-models")]
 impl TempFrameDir {
     fn new() -> Result<Self> {
         let mut path = std::env::temp_dir();
@@ -857,18 +943,21 @@ impl TempFrameDir {
     }
 }
 
+#[cfg(feature = "all-models")]
 impl Drop for TempFrameDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug)]
 struct SampledPi3Frames {
     paths: Vec<PathBuf>,
     _temp_dir: Option<TempFrameDir>,
 }
 
+#[cfg(feature = "all-models")]
 fn load_sampled_pi3_frames(source: &Path, interval: usize) -> Result<SampledPi3Frames> {
     if source.is_dir() {
         let entries = collect_rgb_entries(source)?;
@@ -896,6 +985,7 @@ fn load_sampled_pi3_frames(source: &Path, interval: usize) -> Result<SampledPi3F
     ))
 }
 
+#[cfg(feature = "all-models")]
 fn collect_rgb_entries(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut entries = fs::read_dir(dir)
         .map_err(|source| Lux3dError::CanonicalManifestIo {
@@ -929,6 +1019,7 @@ fn collect_rgb_entries(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(entries)
 }
 
+#[cfg(feature = "all-models")]
 fn extract_video_frames(source: &Path, interval: usize) -> Result<SampledPi3Frames> {
     if !source.is_file() {
         return Err(Lux3dError::InvalidInput(
@@ -972,11 +1063,12 @@ fn extract_video_frames(source: &Path, interval: usize) -> Result<SampledPi3Fram
     })
 }
 
+#[cfg(feature = "all-models")]
 fn source_pathbuf(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "all-models"))]
 mod tests {
     #[cfg(feature = "cuda")]
     use std::path::PathBuf;

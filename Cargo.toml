@@ -4,6 +4,15 @@ members = [
     "crates/lux3d-cli",
     "crates/lux3d-server-core",
     "crates/lux3d-server",
+    "crates/lux3d-triposr-ffi",
+]
+# Commands without `-p` or `--workspace` keep upstream's crates. The iOS
+# library builds with `-p lux3d-triposr-ffi --features wgpu`.
+default-members = [
+    "crates/lux3d-core",
+    "crates/lux3d-cli",
+    "crates/lux3d-server-core",
+    "crates/lux3d-server",
 ]
 resolver = "2"
 
@@ -19,9 +28,9 @@ categories = ["command-line-utilities", "graphics", "science"]
 
 [workspace.dependencies]
 anyhow = "1.0.100"
-candle-core = { git = "https://github.com/FerrisMind/candle", rev = "3cc6736812fe39332eeb07bd5339a562a786ed79" }
-candle-nn = { git = "https://github.com/FerrisMind/candle", rev = "3cc6736812fe39332eeb07bd5339a562a786ed79" }
-candle-transformers = { git = "https://github.com/FerrisMind/candle", rev = "3cc6736812fe39332eeb07bd5339a562a786ed79" }
+candle-core = { git = "https://github.com/h3ckman/candle", rev = "3cc6736812fe39332eeb07bd5339a562a786ed79" }
+candle-nn = { git = "https://github.com/h3ckman/candle", rev = "3cc6736812fe39332eeb07bd5339a562a786ed79" }
+candle-transformers = { git = "https://github.com/h3ckman/candle", rev = "3cc6736812fe39332eeb07bd5339a562a786ed79" }
 clap = { version = "4.5.54", features = ["derive", "wrap_help"] }
 dirs = "6.0.0"
 fs2 = "0.4.3"

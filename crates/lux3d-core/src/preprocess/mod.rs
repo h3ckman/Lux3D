@@ -1,20 +1,30 @@
+#[cfg(feature = "all-models")]
 mod pi3;
+#[cfg(feature = "all-models")]
 mod pi3x;
+#[cfg(feature = "all-models")]
 mod trellis2;
+#[cfg(feature = "all-models")]
 mod triposg;
 mod triposr;
+#[cfg(feature = "all-models")]
 mod vggt;
 
+#[cfg(feature = "all-models")]
 pub use pi3::Pi3PreprocessStage;
+#[cfg(feature = "all-models")]
 pub use pi3x::{Pi3xPreprocessStage, Pi3xRawInput};
+#[cfg(feature = "all-models")]
 pub use trellis2::{
     alpha_foreground_bbox, normalized_pixel_values_from_u8, python_round, reference_crop_box,
     square_crop_premultiplied, Trellis2BackgroundRemover, Trellis2CropInfo, Trellis2PreparedCrop,
     Trellis2Preprocess, TRELLIS2_ALPHA_THRESHOLD, TRELLIS2_IMAGE_NET_MEAN, TRELLIS2_IMAGE_NET_STD,
     TRELLIS2_MAX_INPUT_SIDE, TRELLIS2_SUPPORTED_RESOLUTIONS,
 };
+#[cfg(feature = "all-models")]
 pub use triposg::{TripoSgPreparedInputs, TripoSgPreprocessStage};
 pub use triposr::TripoPreprocessStage;
+#[cfg(feature = "all-models")]
 pub use vggt::{
     VggtOriginalCoords, VggtPreparedInputs, VggtPreprocessMode, VggtPreprocessStage,
     VggtSquareOriginalCoords,
@@ -22,4 +32,5 @@ pub use vggt::{
 
 /// Crate-internal re-export: the cascade's `run_prepared` entry resizes the
 /// prepared 512 crop to the 1024 DINOv3 input (T6).
+#[cfg(feature = "all-models")]
 pub(crate) use trellis2::{resize_bicubic_u8, resize_bilinear_u8, resize_lanczos_u8};
