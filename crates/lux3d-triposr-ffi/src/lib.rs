@@ -119,7 +119,7 @@ fn options_from(raw: Option<&Lux3dTripoSrOptions>) -> Result<TripoSrOptions, Str
             other => return Err(format!("per_stage must be 0 or 1, not {other}")),
         },
         max_attention_scores_bytes: (raw.attention_mib > 0)
-            .then(|| (raw.attention_mib as usize) << 20),
+            .then_some((raw.attention_mib as usize) << 20),
     })
 }
 
