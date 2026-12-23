@@ -1,6 +1,9 @@
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Instant};
 
-use super::nn_blocks::{Linear, linear_dense as linear, linear_no_bias_dense as linear_no_bias};
+use super::nn_blocks::{
+    Linear, device_prefers_f16_compute, linear_dense as linear,
+    linear_no_bias_dense as linear_no_bias,
+};
 use crate::weights::VarBuilder;
 use candle_core::{DType, Device, IndexOp, Result as CandleResult, Tensor};
 use candle_nn::{
@@ -25,6 +28,7 @@ use super::vision_preproc;
 use super::{
     DeviceLocalCache,
     attention_math::exact_sdpa_heads,
+    drain_upload_staging,
     nn_blocks::FeedForward,
     resampling::{clamp_isize, compute_aa_linear_weights, cubic_weight},
     triposr_field::{
@@ -37,51 +41,165 @@ use super::{
 /// Target host memory for one streamed TripoSR density slab.
 const SLAB_TARGET_BYTES: usize = 128 * 1024 * 1024;
 
+/// Precision of TripoSR's image tokenizer, transformer and upsampler. The
+/// NeRF decoder and its density activation always run in F32: the activated
+/// density (`exp(raw - 1)`) overflows F16 inside the object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TripoSrPrecision {
+    /// F32 weights and math (upstream's behavior; the parity reference).
+    #[default]
+    F32,
+    /// F16 weights and math. Fails on a device without native F16 math.
+    F16,
+    /// F16 where the device has native F16 math (CUDA, Vulkan
+    /// `shaderFloat16`, wgpu `SHADER_F16`, checked at run time), else F32.
+    Auto,
+}
+
+/// Which of TripoSR's sub-models stay in device memory between uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TripoSrResidency {
+    /// Every sub-model stays loaded after first use (upstream's behavior).
+    #[default]
+    Resident,
+    /// Each stage loads its weights, runs and drops them, so only one
+    /// stage's weights are on the device at a time; the small decoder stays.
+    PerStage,
+}
+
+/// How [`TripoSrPipeline`] loads and keeps its weights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TripoSrOptions {
+    pub precision: TripoSrPrecision,
+    pub residency: TripoSrResidency,
+    /// Caps the transformer's attention scores at this many bytes by running
+    /// the queries in chunks (same results, more dispatches). `None` builds
+    /// each layer's scores at once (upstream's behavior): 16 heads x 3072 x
+    /// 3072 in F32, about 600 MB, for the self-attention.
+    pub max_attention_scores_bytes: Option<usize>,
+}
+
 #[derive(Debug)]
 struct TripoSrModelBundle {
-    image_tokenizer: TripoImageTokenizer,
-    triplane_tokenizer: Triplane1DTokenizer,
-    backbone: Transformer1D,
-    post_processor: TriplaneUpsampleNetwork,
-    decoder: NerfMlp,
+    image_tokenizer: Arc<TripoImageTokenizer>,
+    triplane_tokenizer: Arc<Triplane1DTokenizer>,
+    backbone: Arc<Transformer1D>,
+    post_processor: Arc<TriplaneUpsampleNetwork>,
+    decoder: Arc<NerfMlp>,
+}
+
+fn open_weights(
+    weights: &CanonicalWeightSetPaths,
+    dtype: DType,
+    device: &Device,
+) -> Result<VarBuilder<'static>> {
+    // SAFETY: the canonical package stays read-only and outlives the
+    // pipeline; see `CanonicalWeightSetPaths::var_builder`.
+    unsafe {
+        weights.var_builder(dtype, device).map_err(|source| {
+            Lux3dError::CanonicalWeightsValidation {
+                message: format!("failed to open TripoSR canonical weights: {source}"),
+            }
+        })
+    }
+}
+
+fn construct<T>(what: &str, result: CandleResult<T>) -> Result<T> {
+    result.map_err(|source| Lux3dError::CanonicalWeightsValidation {
+        message: format!("failed to construct TripoSR {what}: {source}"),
+    })
+}
+
+impl TripoImageTokenizer {
+    fn load_stage(
+        weights: &CanonicalWeightSetPaths,
+        dtype: DType,
+        device: &Device,
+    ) -> Result<Self> {
+        let vb = open_weights(weights, dtype, device)?;
+        construct("image tokenizer", Self::load(vb.pp("image_tokenizer")))
+    }
+}
+
+impl Triplane1DTokenizer {
+    fn load_stage(
+        weights: &CanonicalWeightSetPaths,
+        dtype: DType,
+        device: &Device,
+    ) -> Result<Self> {
+        let vb = open_weights(weights, dtype, device)?;
+        construct("triplane tokenizer", Self::load(vb.pp("tokenizer")))
+    }
+}
+
+impl Transformer1D {
+    fn load_stage(
+        weights: &CanonicalWeightSetPaths,
+        dtype: DType,
+        device: &Device,
+    ) -> Result<Self> {
+        let vb = open_weights(weights, dtype, device)?;
+        construct("backbone", Self::load(vb.pp("backbone")))
+    }
+}
+
+impl TriplaneUpsampleNetwork {
+    fn load_stage(
+        weights: &CanonicalWeightSetPaths,
+        dtype: DType,
+        device: &Device,
+    ) -> Result<Self> {
+        let vb = open_weights(weights, dtype, device)?;
+        construct("post processor", Self::load(vb.pp("post_processor")))
+    }
+}
+
+impl NerfMlp {
+    /// Always F32 (see [`TripoSrPrecision`]).
+    fn load_stage(weights: &CanonicalWeightSetPaths, device: &Device) -> Result<Self> {
+        let vb = open_weights(weights, DType::F32, device)?;
+        construct("decoder", Self::load(vb.pp("decoder")))
+    }
 }
 
 impl TripoSrModelBundle {
-    fn load(weights: &CanonicalWeightSetPaths, device: &Device) -> Result<Self> {
-        let vb = unsafe {
-            weights.var_builder(DType::F32, device).map_err(|source| {
-                Lux3dError::CanonicalWeightsValidation {
-                    message: format!("failed to open TripoSR canonical weights: {source}"),
-                }
-            })?
-        };
+    fn load(weights: &CanonicalWeightSetPaths, dtype: DType, device: &Device) -> Result<Self> {
         Ok(Self {
-            image_tokenizer: TripoImageTokenizer::load(vb.pp("image_tokenizer")).map_err(
-                |source| Lux3dError::CanonicalWeightsValidation {
-                    message: format!("failed to construct TripoSR image tokenizer: {source}"),
-                },
-            )?,
-            triplane_tokenizer: Triplane1DTokenizer::load(vb.pp("tokenizer")).map_err(
-                |source| Lux3dError::CanonicalWeightsValidation {
-                    message: format!("failed to construct TripoSR triplane tokenizer: {source}"),
-                },
-            )?,
-            backbone: Transformer1D::load(vb.pp("backbone")).map_err(|source| {
-                Lux3dError::CanonicalWeightsValidation {
-                    message: format!("failed to construct TripoSR backbone: {source}"),
-                }
-            })?,
-            post_processor: TriplaneUpsampleNetwork::load(vb.pp("post_processor")).map_err(
-                |source| Lux3dError::CanonicalWeightsValidation {
-                    message: format!("failed to construct TripoSR post processor: {source}"),
-                },
-            )?,
-            decoder: NerfMlp::load(vb.pp("decoder")).map_err(|source| {
-                Lux3dError::CanonicalWeightsValidation {
-                    message: format!("failed to construct TripoSR decoder: {source}"),
-                }
-            })?,
+            image_tokenizer: Arc::new(TripoImageTokenizer::load_stage(weights, dtype, device)?),
+            triplane_tokenizer: Arc::new(Triplane1DTokenizer::load_stage(weights, dtype, device)?),
+            backbone: Arc::new(Transformer1D::load_stage(weights, dtype, device)?),
+            post_processor: Arc::new(TriplaneUpsampleNetwork::load_stage(weights, dtype, device)?),
+            decoder: Arc::new(NerfMlp::load_stage(weights, device)?),
         })
+    }
+}
+
+/// `LUX3D_STAGE_TIME=1`: wait for the device after each TripoSR stage and
+/// print its time.
+struct StageTimer {
+    device: Device,
+    enabled: bool,
+    last: Instant,
+}
+
+impl StageTimer {
+    fn new(device: &Device) -> Self {
+        Self {
+            device: device.clone(),
+            enabled: std::env::var_os("LUX3D_STAGE_TIME").is_some(),
+            last: Instant::now(),
+        }
+    }
+
+    fn lap(&mut self, label: &str) {
+        if self.enabled {
+            let _ = self.device.synchronize();
+            eprintln!(
+                "[triposr-time] {label}: {:.3}s",
+                self.last.elapsed().as_secs_f64()
+            );
+            self.last = Instant::now();
+        }
     }
 }
 
@@ -117,24 +235,124 @@ pub struct TripoSrPipeline {
     pub neural: TripoNeuralStage,
     pub geometry: TripoGeometryStage,
     pub export: TripoExportStage,
+    options: TripoSrOptions,
     bundle_cache: Arc<DeviceLocalCache<TripoSrModelBundle>>,
+    decoder_cache: Arc<DeviceLocalCache<NerfMlp>>,
 }
 
 impl TripoSrPipeline {
     pub fn load(model_assets: ModelAssetOptions) -> Result<Self> {
+        Self::load_with_options(model_assets, TripoSrOptions::default())
+    }
+
+    pub fn load_with_options(
+        model_assets: ModelAssetOptions,
+        options: TripoSrOptions,
+    ) -> Result<Self> {
         Ok(Self {
             weights: load_canonical_weights(ModelFamily::TripoSr, model_assets)?,
             preprocess: TripoPreprocessStage::default(),
             neural: TripoNeuralStage,
             geometry: TripoGeometryStage,
             export: TripoExportStage,
+            options,
             bundle_cache: Arc::default(),
+            decoder_cache: Arc::default(),
         })
     }
 
+    pub fn options(&self) -> TripoSrOptions {
+        self.options
+    }
+
+    /// The dtype the image tokenizer, transformer and upsampler run in on
+    /// `device`, from [`TripoSrPrecision`].
+    pub fn compute_dtype(&self, device: &Device) -> Result<DType> {
+        match self.options.precision {
+            TripoSrPrecision::F32 => Ok(DType::F32),
+            TripoSrPrecision::F16 | TripoSrPrecision::Auto
+                if device_prefers_f16_compute(device) =>
+            {
+                Ok(DType::F16)
+            }
+            TripoSrPrecision::F16 => Err(Lux3dError::CanonicalWeightsValidation {
+                message: format!(
+                    "TripoSR F16 needs native F16 math, which device {:?} doesn't report \
+                     (wgpu SHADER_F16, Vulkan shaderFloat16 or CUDA); use F32 or Auto",
+                    device.location()
+                ),
+            }),
+            TripoSrPrecision::Auto => Ok(DType::F32),
+        }
+    }
+
+    fn to_compute_dtype(&self, tensor: &Tensor) -> Result<Tensor> {
+        let dtype = self.compute_dtype(tensor.device())?;
+        tensor
+            .to_dtype(dtype)
+            .map_err(|source| Lux3dError::CanonicalWeightsValidation {
+                message: format!("failed to cast a TripoSR input to {dtype:?}: {source}"),
+            })
+    }
+
     fn bundle_for(&self, device: &Device) -> Result<Arc<TripoSrModelBundle>> {
-        self.bundle_cache
-            .get_or_try_init(device, || TripoSrModelBundle::load(&self.weights, device))
+        let dtype = self.compute_dtype(device)?;
+        self.bundle_cache.get_or_try_init(device, || {
+            TripoSrModelBundle::load(&self.weights, dtype, device)
+        })
+    }
+
+    fn image_tokenizer(&self, device: &Device) -> Result<Arc<TripoImageTokenizer>> {
+        match self.options.residency {
+            TripoSrResidency::Resident => Ok(self.bundle_for(device)?.image_tokenizer.clone()),
+            TripoSrResidency::PerStage => Ok(Arc::new(TripoImageTokenizer::load_stage(
+                &self.weights,
+                self.compute_dtype(device)?,
+                device,
+            )?)),
+        }
+    }
+
+    fn triplane_tokenizer(&self, device: &Device) -> Result<Arc<Triplane1DTokenizer>> {
+        match self.options.residency {
+            TripoSrResidency::Resident => Ok(self.bundle_for(device)?.triplane_tokenizer.clone()),
+            TripoSrResidency::PerStage => Ok(Arc::new(Triplane1DTokenizer::load_stage(
+                &self.weights,
+                self.compute_dtype(device)?,
+                device,
+            )?)),
+        }
+    }
+
+    fn backbone(&self, device: &Device) -> Result<Arc<Transformer1D>> {
+        match self.options.residency {
+            TripoSrResidency::Resident => Ok(self.bundle_for(device)?.backbone.clone()),
+            TripoSrResidency::PerStage => Ok(Arc::new(Transformer1D::load_stage(
+                &self.weights,
+                self.compute_dtype(device)?,
+                device,
+            )?)),
+        }
+    }
+
+    fn post_processor(&self, device: &Device) -> Result<Arc<TriplaneUpsampleNetwork>> {
+        match self.options.residency {
+            TripoSrResidency::Resident => Ok(self.bundle_for(device)?.post_processor.clone()),
+            TripoSrResidency::PerStage => Ok(Arc::new(TriplaneUpsampleNetwork::load_stage(
+                &self.weights,
+                self.compute_dtype(device)?,
+                device,
+            )?)),
+        }
+    }
+
+    fn decoder(&self, device: &Device) -> Result<Arc<NerfMlp>> {
+        match self.options.residency {
+            TripoSrResidency::Resident => Ok(self.bundle_for(device)?.decoder.clone()),
+            TripoSrResidency::PerStage => self
+                .decoder_cache
+                .get_or_try_init(device, || NerfMlp::load_stage(&self.weights, device)),
+        }
     }
 
     pub fn prepare_inputs_from_path(
@@ -146,69 +364,80 @@ impl TripoSrPipeline {
     }
 
     pub fn image_tokens(&self, prepared_image: &Tensor) -> Result<Tensor> {
-        let bundle = self.bundle_for(prepared_image.device())?;
-        bundle
-            .image_tokenizer
-            .forward(prepared_image)
+        let image = self.to_compute_dtype(prepared_image)?;
+        self.image_tokenizer(prepared_image.device())?
+            .forward(&image)
             .map_err(|source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR image tokenizer forward failed: {source}"),
             })
     }
 
     pub fn triplane_seed_tokens(&self, batch_size: usize, device: &Device) -> Result<Tensor> {
-        let bundle = self.bundle_for(device)?;
-        bundle
-            .triplane_tokenizer
+        self.triplane_tokenizer(device)?
             .forward(batch_size)
             .map_err(|source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR triplane tokenizer forward failed: {source}"),
             })
     }
 
+    /// Runs the image tokenizer, transformer and upsampler. Returns the
+    /// image tokens, seed tokens, backbone tokens and detokenized triplanes
+    /// in the compute dtype ([`Self::compute_dtype`]), and the scene codes
+    /// (the upsampled triplanes the decoder reads) in F32.
     pub fn scene_codes(
         &self,
         prepared_image: &Tensor,
     ) -> Result<(Tensor, Tensor, Tensor, Tensor, Tensor)> {
         let device = prepared_image.device();
-        let bundle = self.bundle_for(device)?;
+        let mut timer = StageTimer::new(device);
+        let image = self.to_compute_dtype(prepared_image)?;
 
-        let image_tokens = bundle
-            .image_tokenizer
-            .forward(prepared_image)
-            .map_err(|source| Lux3dError::CanonicalWeightsValidation {
+        let image_tokenizer = self.image_tokenizer(device)?;
+        timer.lap("image tokenizer load");
+        let image_tokens = image_tokenizer.forward(&image).map_err(|source| {
+            Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR image tokenizer forward failed: {source}"),
-            })?;
+            }
+        })?;
+        drop(image_tokenizer);
+        timer.lap("image tokenizer");
         eprintln!(
             "[triposr-stage] image_tokens shape {:?}",
             *image_tokens.shape()
         );
-        let seed_tokens = bundle.triplane_tokenizer.forward(1).map_err(|source| {
+
+        let triplane_tokenizer = self.triplane_tokenizer(device)?;
+        let backbone = self.backbone(device)?;
+        timer.lap("backbone load");
+        let seed_tokens = triplane_tokenizer.forward(1).map_err(|source| {
             Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR triplane tokenizer forward failed: {source}"),
             }
         })?;
-        let backbone_tokens = bundle
-            .backbone
-            .forward(&seed_tokens, &image_tokens)
+        let backbone_tokens = backbone
+            .forward(
+                &seed_tokens,
+                &image_tokens,
+                self.options.max_attention_scores_bytes,
+            )
             .map_err(|source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR backbone forward failed: {source}"),
             })?;
+        drop(backbone);
         eprintln!(
             "[triposr-stage] backbone_tokens shape {:?}",
             *backbone_tokens.shape()
         );
-        let detokenized = bundle
-            .triplane_tokenizer
+        let detokenized = triplane_tokenizer
             .detokenize(&backbone_tokens)
             .map_err(|source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR detokenize failed: {source}"),
             })?;
-        let scene_codes = bundle
-            .post_processor
-            .forward(&detokenized)
-            .map_err(|source| Lux3dError::CanonicalWeightsValidation {
-                message: format!("TripoSR post processor forward failed: {source}"),
-            })?;
+        drop(triplane_tokenizer);
+        timer.lap("backbone");
+
+        let scene_codes = self.scene_codes_from_detokenized(&detokenized)?;
+        timer.lap("post processor");
         eprintln!(
             "[triposr-stage] scene_codes shape {:?}",
             *scene_codes.shape()
@@ -222,11 +451,12 @@ impl TripoSrPipeline {
         ))
     }
 
+    /// The upsampler alone; returns F32 scene codes (see [`Self::scene_codes`]).
     pub fn scene_codes_from_detokenized(&self, detokenized: &Tensor) -> Result<Tensor> {
-        let bundle = self.bundle_for(detokenized.device())?;
-        bundle
-            .post_processor
-            .forward(detokenized)
+        let detokenized = self.to_compute_dtype(detokenized)?;
+        self.post_processor(detokenized.device())?
+            .forward(&detokenized)
+            .and_then(|codes| codes.to_dtype(DType::F32))
             .map_err(|source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR post processor forward failed: {source}"),
             })
@@ -238,8 +468,8 @@ impl TripoSrPipeline {
         positions: &Tensor,
         chunk_size: usize,
     ) -> Result<(Tensor, Tensor, Tensor)> {
-        let bundle = self.bundle_for(scene_code.device())?;
-        query_triplane_chunked(scene_code, positions, &bundle.decoder, chunk_size).map_err(
+        let decoder = self.decoder(scene_code.device())?;
+        query_triplane_chunked(scene_code, positions, decoder.as_ref(), chunk_size).map_err(
             |source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR triplane query failed: {source}"),
             },
@@ -260,8 +490,8 @@ impl TripoSrPipeline {
         positions: &Tensor,
         chunk_size: usize,
     ) -> Result<Tensor> {
-        let bundle = self.bundle_for(positions.device())?;
-        query_triplane_density_prepared(planes, positions, &bundle.decoder, chunk_size).map_err(
+        let decoder = self.decoder(positions.device())?;
+        query_triplane_density_prepared(planes, positions, decoder.as_ref(), chunk_size).map_err(
             |source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR density-only query failed: {source}"),
             },
@@ -274,8 +504,8 @@ impl TripoSrPipeline {
         positions: &Tensor,
         chunk_size: usize,
     ) -> Result<Tensor> {
-        let bundle = self.bundle_for(positions.device())?;
-        query_triplane_color_prepared(planes, positions, &bundle.decoder, chunk_size).map_err(
+        let decoder = self.decoder(positions.device())?;
+        query_triplane_color_prepared(planes, positions, decoder.as_ref(), chunk_size).map_err(
             |source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR color-only query failed: {source}"),
             },
@@ -288,8 +518,8 @@ impl TripoSrPipeline {
         positions: &Tensor,
         chunk_size: usize,
     ) -> Result<Tensor> {
-        let bundle = self.bundle_for(scene_code.device())?;
-        query_triplane_density_chunked(scene_code, positions, &bundle.decoder, chunk_size).map_err(
+        let decoder = self.decoder(scene_code.device())?;
+        query_triplane_density_chunked(scene_code, positions, decoder.as_ref(), chunk_size).map_err(
             |source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR density-only query failed: {source}"),
             },
@@ -302,8 +532,8 @@ impl TripoSrPipeline {
         positions: &Tensor,
         chunk_size: usize,
     ) -> Result<Tensor> {
-        let bundle = self.bundle_for(scene_code.device())?;
-        query_triplane_color_chunked(scene_code, positions, &bundle.decoder, chunk_size).map_err(
+        let decoder = self.decoder(scene_code.device())?;
+        query_triplane_color_chunked(scene_code, positions, decoder.as_ref(), chunk_size).map_err(
             |source| Lux3dError::CanonicalWeightsValidation {
                 message: format!("TripoSR color-only query failed: {source}"),
             },
@@ -825,6 +1055,7 @@ impl VitEncoder {
         let mut layers = Vec::with_capacity(12);
         for idx in 0..12 {
             layers.push(VitLayer::load(vb.pp("layer").pp(idx.to_string()))?);
+            drain_upload_staging(vb.device())?;
         }
         Ok(Self { layers })
     }
@@ -887,12 +1118,38 @@ impl CrossAttention {
         })
     }
 
-    fn forward(&self, xs: &Tensor, context: Option<&Tensor>) -> CandleResult<Tensor> {
+    fn forward(
+        &self,
+        xs: &Tensor,
+        context: Option<&Tensor>,
+        max_scores_bytes: Option<usize>,
+    ) -> CandleResult<Tensor> {
         let ctx = context.unwrap_or(xs);
         let q = self.to_heads(&self.to_q.forward(xs)?)?;
         let k = self.to_heads(&self.to_k.forward(ctx)?)?;
         let v = self.to_heads(&self.to_v.forward(ctx)?)?;
-        let out = exact_sdpa_heads(&q, &k, &v, self.scale)?;
+        let out = match max_scores_bytes {
+            None => exact_sdpa_heads(&q, &k, &v, self.scale)?,
+            Some(budget) => {
+                // Softmax is row-independent, so chunking the queries gives
+                // the same rows while holding at most `budget` bytes of F32
+                // scores (each row is heads x keys x 4 bytes).
+                let (batch, heads, queries, _) = q.dims4()?;
+                let row_bytes = batch * heads * k.dim(2)? * std::mem::size_of::<f32>();
+                let chunk = (budget / row_bytes.max(1)).clamp(1, queries);
+                let mut outputs = Vec::with_capacity(queries.div_ceil(chunk));
+                for start in (0..queries).step_by(chunk) {
+                    let len = chunk.min(queries - start);
+                    outputs.push(exact_sdpa_heads(
+                        &q.narrow(2, start, len)?,
+                        &k,
+                        &v,
+                        self.scale,
+                    )?);
+                }
+                Tensor::cat(&outputs, 2)?
+            }
+        };
         let out = self.merge_heads(&out)?;
         self.to_out.forward(&out)
     }
@@ -933,12 +1190,22 @@ impl BasicTransformerBlock1d {
         })
     }
 
-    fn forward(&self, xs: &Tensor, encoder_hidden_states: &Tensor) -> CandleResult<Tensor> {
-        let xs = (xs + self.attn1.forward(&self.norm1.forward(xs)?, None)?)?;
-        let xs = (xs.clone()
+    fn forward(
+        &self,
+        xs: &Tensor,
+        encoder_hidden_states: &Tensor,
+        max_scores_bytes: Option<usize>,
+    ) -> CandleResult<Tensor> {
+        let xs = (xs
             + self
-                .attn2
-                .forward(&self.norm2.forward(&xs)?, Some(encoder_hidden_states))?)?;
+                .attn1
+                .forward(&self.norm1.forward(xs)?, None, max_scores_bytes)?)?;
+        let xs = (xs.clone()
+            + self.attn2.forward(
+                &self.norm2.forward(&xs)?,
+                Some(encoder_hidden_states),
+                max_scores_bytes,
+            )?)?;
         xs.clone() + self.ff.forward(&self.norm3.forward(&xs)?)?
     }
 }
@@ -958,6 +1225,7 @@ impl Transformer1D {
             blocks.push(BasicTransformerBlock1d::load(
                 vb.pp("transformer_blocks").pp(idx.to_string()),
             )?);
+            drain_upload_staging(vb.device())?;
         }
         Ok(Self {
             norm: group_norm(32, 1024, 1e-6, vb.pp("norm"))?,
@@ -971,6 +1239,7 @@ impl Transformer1D {
         &self,
         hidden_states: &Tensor,
         encoder_hidden_states: &Tensor,
+        max_scores_bytes: Option<usize>,
     ) -> CandleResult<Tensor> {
         let (batch, channels, seq) = hidden_states.dims3()?;
         let residual = hidden_states.clone();
@@ -978,7 +1247,7 @@ impl Transformer1D {
         hidden = hidden.permute((0, 2, 1))?;
         hidden = self.proj_in.forward(&hidden)?;
         for block in &self.blocks {
-            hidden = block.forward(&hidden, encoder_hidden_states)?;
+            hidden = block.forward(&hidden, encoder_hidden_states, max_scores_bytes)?;
         }
         hidden = self.proj_out.forward(&hidden)?;
         hidden = hidden.reshape((batch, seq, channels))?.permute((0, 2, 1))?;
