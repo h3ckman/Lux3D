@@ -64,8 +64,8 @@ Never push to upstream. Issues, PRs or messages to FerrisMind are Alex's call.
 ## The spike's four stops
 Each stop is useful even if the next fails (https://github.com/h3ckman/sampo-3d/issues/73). Changes worth keeping go by PR into the fork; throwaway experiments stay out of git.
 1. **Build and parity on Metal.** Build with the `wgpu` feature, which runs on Metal on the Mac, add the TripoSR-only build, load F32 weights from a local path, and hold the stages to `tests/runtime_triposr.rs`'s tolerances against our golden outputs (https://github.com/h3ckman/forge-ios/issues/408). Today those tests need CUDA (`Device::new_cuda(0)`) and reference files that aren't in the repo. They look for them under the workspace's parent (`runtime_root()` in `test_support.rs`), which in a worktree is `.claude/worktrees/`.
-2. **16-bit and per-stage freeing.** TripoSR runs in F32 today, with all five sub-models loaded together. Run its path in F16 (every Apple GPU has `SHADER_F16`) and free each stage after use, then measure peak memory. Weight packages: F32 1.56 GiB, F16 0.78 GiB (`docs/weights.md`).
-3. **wgpu 31.** The Candle fork moves first, in its own session in h3ckman/candle. Then this repo repoints Candle and bumps `lux3d-core`'s own wgpu. The breaking changes are listed in forge's research, `docs/research/photo-to-3d.md`, round 6 (landing).
+2. **16-bit and per-stage freeing.** TripoSR runs in F32 today, with all five sub-models loaded together. Run its path in F16 where the adapter reports `SHADER_F16` (check it at run time, and in the hardware references below, rather than assuming it), free each stage after use, then measure peak memory. Weight packages: F32 1.56 GiB, F16 0.78 GiB (`docs/weights.md`).
+3. **wgpu 31.** The Candle fork moves first, in its own session in h3ckman/candle. Then this repo repoints Candle and bumps `lux3d-core`'s own wgpu. The breaking changes are listed in forge's research, [`docs/research/photo-to-3d.md`](https://github.com/h3ckman/forge/blob/main/docs/research/photo-to-3d.md), round 6, section B.
 4. **iOS build** (`aarch64-apple-ios`), handed to the trial. Nobody has built it yet.
 
 ## Commands
@@ -89,11 +89,11 @@ Check here before relying on a GPU feature:
 
 ## Where things live
 - **The plan:** forge `docs/plans/photo-to-3d.md` (landing; https://github.com/h3ckman/forge/blob/main/docs/plans/photo-to-3d.md), under the [making plan](https://github.com/h3ckman/forge/blob/main/docs/plans/making-after-the-overhaul.md).
-- **The research:** forge [`docs/research/photo-to-3d.md`](https://github.com/h3ckman/forge/blob/main/docs/research/photo-to-3d.md); round 6, with the Lux3D and Candle deep dives, is landing there.
+- **The research:** forge [`docs/research/photo-to-3d.md`](https://github.com/h3ckman/forge/blob/main/docs/research/photo-to-3d.md); round 6 holds the Lux3D and Candle deep dives (sections A to C).
 - **Issues:** the tracking issue https://github.com/h3ckman/forge/issues/336; the spike https://github.com/h3ckman/sampo-3d/issues/73; conversion and golden outputs https://github.com/h3ckman/forge-ios/issues/408; Sampo3D's meshing https://github.com/h3ckman/sampo-3d/issues/72; the trial https://github.com/h3ckman/forge-ios/issues/409; TripoSG https://github.com/h3ckman/forge-ios/issues/410; the app feature https://github.com/h3ckman/forge-ios/issues/411.
 - **Decisions:** [D-09](https://github.com/h3ckman/forge/blob/main/docs/decisions/D-09-model-creation.md) (model creation), [D-23](https://github.com/h3ckman/forge/blob/main/docs/decisions/D-23-license-boundaries.md) (licenses), [D-24](https://github.com/h3ckman/forge/blob/main/docs/decisions/D-24-positioning.md) (on device and private), [D-51](https://github.com/h3ckman/forge/blob/main/docs/decisions/D-51-ai-providers-shared-instructions.md) (AI models on the device), [D-56](https://github.com/h3ckman/forge/blob/main/docs/decisions/D-56-one-wgpu-viewport-renderer.md) (one wgpu renderer).
 - **Upstream's docs:** `docs/inference.md` (run flags, experimental backends), `docs/weights.md` (packages, quantization), `docs/models.md` (licenses), `docs/performance.md` (memory, pool caps).
 
 ## Who to ask
-- **Scope, order and merges:** your parent session (Manager · AI models), on the spike's issue.
+- **Scope, order and merges:** the session that briefed you, named in your brief (today, Manager · AI models, which works for Alex directly), on the spike's issue.
 - **Alex, first:** anything on forge's *Ask Alex first* list (https://github.com/h3ckman/forge/blob/main/docs/guides/working-with-claude.md), including contact with FerrisMind and PRs upstream; a license D-23 doesn't clear; repo settings.
