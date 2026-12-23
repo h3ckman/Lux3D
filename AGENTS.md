@@ -33,13 +33,13 @@ This is [h3ckman/Lux3D](https://github.com/h3ckman/Lux3D), Alex's public fork of
 ## Rules
 - **Weights come from a local path, never a download.** With no `--model-path`, Lux3D fetches `oxide-lab/*` packages from Hugging Face through `hf-hub`. So:
   - pass `--model-path` on every run, and leave `HF_TOKEN` unset;
-  - our weight packages are built in the private `forge-models` repo from the official weights, never from `oxide-lab` uploads;
+  - our weight packages are built in the private `forge-private` repo from the official weights, never from `oxide-lab` uploads;
   - tests that need raw weights download them unless `LUX3D_<FAMILY>_RAW_MODEL_DIR` points at a local copy (`crates/lux3d-core/src/test_support.rs`).
 - **We ship only a TripoSR-only build:** no other models, and no `hf-hub`, `meshopt`, `xatlas-rs-v2` or `isomesh`. Upstream compiles them all, every time. Add features that leave them out, and keep upstream's default build as it is.
 - **Never RMBG-1.4, RMBG-2.0 or rembg's default model** (non-commercial). The cut-out comes from Apple Vision or BiRefNet_lite (MIT), outside this repo.
 - **Licenses:** check every new dependency, model, shader or snippet against forge [D-23](https://github.com/h3ckman/forge/blob/main/docs/decisions/D-23-license-boundaries.md) before it lands.
 - **No weights, models, golden data or large files in git.** They stay on a local disk; upstream already ignores `/models/`, `/3d/`, `/test-assets/` and `/out/`.
-- **The fork is public:** nothing secret and no business detail. Name `forge-models`, never quote it.
+- **The fork is public:** nothing secret and no business detail. Name `forge-private`, never quote it.
 - **Touch upstream's files only as far as the work needs,** in upstream's style (Rust 2024, Conventional Commits), so merges stay easy. New files of ours start with `// SPDX-License-Identifier: Apache-2.0`.
 - **Check a GPU feature in the hardware references below before relying on it.**
 - **No Claude attribution** in commits or PRs. American English in what we write.
