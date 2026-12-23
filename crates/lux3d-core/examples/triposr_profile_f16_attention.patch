@@ -1,0 +1,23 @@
+diff --git a/crates/lux3d-core/src/runtime/triposr.rs b/crates/lux3d-core/src/runtime/triposr.rs
+index a0bb3a2..93ff8cb 100644
+--- a/crates/lux3d-core/src/runtime/triposr.rs
++++ b/crates/lux3d-core/src/runtime/triposr.rs
+@@ -1158,6 +1158,18 @@ impl CrossAttention {
+         let k = self.to_heads(&self.to_k.forward(ctx)?)?;
+         let v = self.to_heads(&self.to_v.forward(ctx)?)?;
+         let out = match max_scores_bytes {
++            None if q.dtype() == DType::F16
++                && std::env::var_os("LUX3D_EXP_F16_ATTN").is_some() =>
++            {
++                // EXPERIMENT (not for merge): F16 matmuls, F32 softmax.
++                let scores = q.contiguous()?.matmul(&k.transpose(2, 3)?.contiguous()?)?;
++                let attn = candle_nn::ops::softmax_last_dim_scaled(
++                    &scores.to_dtype(DType::F32)?,
++                    self.scale as f64,
++                )?
++                .to_dtype(DType::F16)?;
++                attn.matmul(&v.contiguous()?)?
++            }
+             None => exact_sdpa_heads(&q, &k, &v, self.scale)?,
+             Some(budget) => {
+                 // Softmax is row-independent, so chunking the queries gives

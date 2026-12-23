@@ -72,3 +72,12 @@ tracing-subscriber = "0.3.7"
 [[bench]]
 name = "bench_main"
 harness = false
+
+# Spike probes for TripoSR on wgpu (h3ckman/sampo-3d#73); they need wgpu.
+[[example]]
+name = "triposr_profile"
+required-features = ["wgpu"]
+
+[[example]]
+name = "coop_probe"
+required-features = ["wgpu"]
