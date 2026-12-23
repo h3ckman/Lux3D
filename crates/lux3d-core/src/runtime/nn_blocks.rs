@@ -64,6 +64,13 @@ pub(crate) fn device_prefers_f16_compute(device: &Device) -> bool {
             return forced;
         }
     }
+    device_supports_f16_compute(device)
+}
+
+/// True when the device has native F16 math, ignoring the dense-DiT override
+/// (`LUX3D_TRELLIS2_F16_BLOCK`): CUDA, Vulkan `shaderFloat16`, WGPU
+/// `SHADER_F16`.
+pub(crate) fn device_supports_f16_compute(device: &Device) -> bool {
     if device.is_cuda() {
         return true;
     }

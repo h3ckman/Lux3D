@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc, time::Instant};
 
 use super::nn_blocks::{
-    Linear, device_prefers_f16_compute, linear_dense as linear,
+    Linear, device_supports_f16_compute, linear_dense as linear,
     linear_no_bias_dense as linear_no_bias,
 };
 use crate::weights::VarBuilder;
@@ -271,7 +271,7 @@ impl TripoSrPipeline {
         match self.options.precision {
             TripoSrPrecision::F32 => Ok(DType::F32),
             TripoSrPrecision::F16 | TripoSrPrecision::Auto
-                if device_prefers_f16_compute(device) =>
+                if device_supports_f16_compute(device) =>
             {
                 Ok(DType::F16)
             }
