@@ -1,0 +1,18 @@
+[package]
+name = "lux3d-triposr-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "C entry point for TripoSR on wgpu: a photo or model input in, a triplane and mesh out."
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+candle-core = { workspace = true, features = ["wgpu"] }
+# The TripoSR-only build: no other models, no downloader, no C++ mesh libraries.
+lux3d-core = { path = "../lux3d-core", default-features = false, features = ["wgpu"] }
