@@ -79,6 +79,10 @@ fn run(package_env: &str, precision: TripoSrPrecision, tol: &Tolerances) {
         },
     )
     .expect("TripoSR package");
+    if let Err(reason) = pipeline.compute_dtype(&device) {
+        eprintln!("skipped: {reason}");
+        return;
+    }
     let mut selected = photos(&golden_root).expect("golden photos");
     if let Ok(names) = std::env::var(PHOTOS_ENV) {
         let names: Vec<&str> = names.split(',').map(str::trim).collect();
