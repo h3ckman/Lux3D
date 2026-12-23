@@ -1,11 +1,16 @@
-use candle_core::{D, DType, Device, IndexOp, Result as CandleResult, Tensor};
+#[cfg(feature = "all-models")]
+use candle_core::{D, Device, IndexOp};
+use candle_core::{DType, Result as CandleResult, Tensor};
+#[cfg(feature = "all-models")]
 use candle_nn::Module;
 
+#[cfg(feature = "all-models")]
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Rope2d {
     base: f32,
 }
 
+#[cfg(feature = "all-models")]
 impl Rope2d {
     pub(crate) fn new(base: f32) -> Self {
         Self { base }
@@ -91,6 +96,7 @@ impl Rope2d {
     }
 }
 
+#[cfg(feature = "all-models")]
 #[derive(Debug, Clone)]
 pub(crate) struct RopeEmbeddings {
     /// cos tables for both halves concatenated: (b, 1, n, token_dim).
@@ -107,6 +113,7 @@ pub(crate) struct RopeEmbeddings {
 /// `sin_alt_full` carries the negations, so this is bit-identical to the
 /// old path in 8 dispatches instead of ~17. Rope runs per attention per
 /// layer, so the saved dispatches cut straight into the WDDM submission tax.
+#[cfg(feature = "all-models")]
 fn rope_apply(tokens: &Tensor, embeddings: &RopeEmbeddings) -> CandleResult<Tensor> {
     let d = tokens.dim(D::Minus1)?;
     let half = d / 2;
@@ -130,6 +137,7 @@ fn rope_apply(tokens: &Tensor, embeddings: &RopeEmbeddings) -> CandleResult<Tens
 /// collapse into a single kernel. Output is contiguous (b, h, n, head_dim).
 /// Everything else (cpu/cuda, other head dims) keeps the composed path,
 /// which is exactly the previous op sequence.
+#[cfg(feature = "all-models")]
 pub(crate) fn apply_layernorm_rope(
     q: &Tensor,
     q_norm: &candle_nn::LayerNorm,
@@ -158,6 +166,7 @@ pub(crate) fn apply_layernorm_rope(
 /// RoPE-only fused variant (no norm), same single kernel with apply_norm=0.
 /// Accepts strided head views (last dim contiguous), so call sites can drop
 /// the leading .contiguous() too. Output is contiguous.
+#[cfg(feature = "all-models")]
 pub(crate) fn apply_rope(tokens: &Tensor, embeddings: &RopeEmbeddings) -> CandleResult<Tensor> {
     let fused_ok = (tokens.device().is_vulkan() || tokens.device().is_wgpu())
         && tokens.rank() == 4
@@ -170,6 +179,7 @@ pub(crate) fn apply_rope(tokens: &Tensor, embeddings: &RopeEmbeddings) -> Candle
     rope_apply(tokens, embeddings)
 }
 
+#[cfg(feature = "all-models")]
 pub(crate) fn position_getter(
     batch: usize,
     h: usize,
@@ -198,6 +208,7 @@ pub(crate) fn position_getter(
 /// weights, and the TripoSG surface encoder's cross-attention against a
 /// 204800-point cloud otherwise asks for a ~760 MiB scores chunk plus softmax
 /// temporaries, which OOMs a 12 GiB card during VAE encode.
+#[cfg(feature = "all-models")]
 fn max_sdpa_scores_bytes(device: &Device) -> usize {
     static BUDGET: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     match *BUDGET.get_or_init(|| {
@@ -211,6 +222,7 @@ fn max_sdpa_scores_bytes(device: &Device) -> usize {
     }
 }
 
+#[cfg(feature = "all-models")]
 pub(crate) fn exact_query_chunked_sdpa(
     q: &Tensor,
     k: &Tensor,
@@ -228,6 +240,7 @@ pub(crate) fn exact_query_chunked_sdpa(
 /// chunks share one cross-attention K/V projection) hoist the per-chunk
 /// transpose + contiguous copy out of the chunk loop this way. Values are
 /// identical to the non-`kt` variant.
+#[cfg(feature = "all-models")]
 pub(crate) fn exact_query_chunked_sdpa_kt(
     q: &Tensor,
     k_t: &Tensor,

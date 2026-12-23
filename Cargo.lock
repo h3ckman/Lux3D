@@ -2705,6 +2705,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lux3d-triposr-ffi"
+version = "0.3.0"
+dependencies = [
+ "candle-core 0.1.0",
+ "lux3d-core",
+]
+
+[[package]]
 name = "macro_rules_attribute"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

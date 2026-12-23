@@ -26,6 +26,7 @@ use std::{
 };
 
 use candle_core::{DType, Device, quantized::gguf_file};
+#[cfg(feature = "hf-hub")]
 use hf_hub::api::sync::ApiBuilder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -41,6 +42,7 @@ pub(crate) const TRIPOSG_SCRIBBLE_VARIANT: &str = "triposg-scribble";
 pub(crate) const RESOLVED_CONFIG_FILENAME: &str = "resolved_config.json";
 pub(crate) const MANIFEST_FILENAME: &str = "manifest.json";
 pub(crate) const CHECKSUMS_FILENAME: &str = "checksums.json";
+#[cfg(feature = "hf-hub")]
 const REQUIRED_PACKAGE_FILES: [&str; 4] = [
     CANONICAL_FILENAME,
     RESOLVED_CONFIG_FILENAME,
@@ -540,6 +542,7 @@ fn cache_root(options: &ModelAssetOptions) -> Result<PathBuf> {
 /// this checkout). The cache is only a download intermediate: a later
 /// re-download simply fetches it again. Best-effort — a file still held open by
 /// another process keeps the directory alive and the next run reuses it.
+#[cfg(feature = "hf-hub")]
 fn drop_hub_repo_cache(hub_cache: &Path, repo_id: &str) {
     let dir = hub_cache.join(format!("models--{}", repo_id.replace('/', "--")));
     let _ = fs::remove_dir_all(dir);
@@ -549,6 +552,7 @@ fn package_dir(cache_root: &Path, family: ModelFamily) -> PathBuf {
     cache_root.join(family.as_str())
 }
 
+#[cfg(feature = "hf-hub")]
 fn download_canonical_package(
     family: ModelFamily,
     cache_root: &Path,
@@ -602,6 +606,24 @@ fn download_canonical_package(
     Ok(())
 }
 
+/// Builds without the `hf-hub` feature never download: a missing local
+/// package is an error that names the path to pass instead.
+#[cfg(not(feature = "hf-hub"))]
+fn download_canonical_package(
+    family: ModelFamily,
+    _cache_root: &Path,
+    package_dir: &Path,
+) -> Result<()> {
+    Err(Lux3dError::ModelAssetResolution {
+        message: format!(
+            "no {family} package at `{}`, and this build has no `hf-hub` feature to download one; \
+             pass the package directory with `--model-path`",
+            package_dir.display()
+        ),
+    })
+}
+
+#[cfg(feature = "hf-hub")]
 fn copy_asset(source: &Path, target: &Path) -> Result<()> {
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|source_err| Lux3dError::ModelAssetIo {

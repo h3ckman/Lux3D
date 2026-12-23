@@ -26,6 +26,7 @@ pub use contracts::{
     VggtRuntimeGeometry, VggtSceneCode,
 };
 pub use error::{Lux3dError, Result};
+#[cfg(feature = "all-models")]
 pub use runtime::{RmbgConfig, RmbgModel};
 pub use weights::{
     AuxiliaryWeightSetPaths, AuxiliaryWeightsManifest, CanonicalChecksumEntry, CanonicalChecksums,

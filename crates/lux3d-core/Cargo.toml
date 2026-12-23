@@ -11,7 +11,14 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = []
+# Upstream's build: every model family and the Hugging Face downloader.
+default = ["all-models", "hf-hub"]
+# Every model family besides TripoSR (Pi3, Pi3X, VGGT, TripoSG, TRELLIS.2),
+# with the mesh libraries only they use. Without it the crate is TripoSR-only:
+# `--no-default-features --features wgpu`.
+all-models = ["dep:meshopt", "dep:xatlas-rs-v2", "dep:isomesh"]
+# Fetch canonical packages from Hugging Face when no local path is given.
+hf-hub = ["dep:hf-hub"]
 vision-preproc = ["dep:mistralrs-vision"]
 cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
 metal = ["candle-core/metal", "candle-nn/metal", "candle-transformers/metal"]
@@ -26,7 +33,7 @@ candle-transformers.workspace = true
 dirs.workspace = true
 flate2 = "1"
 fs2.workspace = true
-hf-hub.workspace = true
+hf-hub = { workspace = true, optional = true }
 image.workspace = true
 nalgebra.workspace = true
 rayon = "1.12"
@@ -38,17 +45,23 @@ sha2.workspace = true
 thiserror.workspace = true
 mistralrs-vision = { version = "0.8.1", optional = true }
 mcubes.workspace = true
-meshopt.workspace = true
-xatlas-rs-v2.workspace = true
-isomesh.workspace = true
+meshopt = { workspace = true, optional = true }
+xatlas-rs-v2 = { workspace = true, optional = true }
+isomesh = { workspace = true, optional = true }
 lin_alg.workspace = true
 ndarray.workspace = true
 ndarray-npy.workspace = true
-# Direct wgpu access is only used to query adapter features (SHADER_F16) for
-# the dense-DiT F16 fallback; version/features mirror candle-core's native
-# wgpu dependency so Cargo unifies the crate.
-wgpu = { version = "29", default-features = false, features = ["vulkan", "dx12", "metal", "gles", "wgsl"], optional = true }
 pollster = { version = "0.4", optional = true }
+
+# Direct wgpu access is only used to query adapter features (SHADER_F16) for
+# the dense-DiT F16 fallback; the version mirrors candle-core's native wgpu
+# dependency so Cargo unifies the crate. Apple targets ask only for Metal;
+# candle-core's own wgpu dependency still enables its full backend list.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "29", default-features = false, features = ["metal", "wgsl"], optional = true }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+wgpu = { version = "29", default-features = false, features = ["vulkan", "dx12", "metal", "gles", "wgsl"], optional = true }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }

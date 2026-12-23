@@ -4,6 +4,7 @@ pub(super) struct InterpSpec {
     pub(super) weights: Vec<f32>,
 }
 
+#[cfg(feature = "all-models")]
 pub(super) fn compute_aa_cubic_weights(input_size: usize, output_size: usize) -> Vec<InterpSpec> {
     let scale = input_size as f32 / output_size as f32;
     let support = if scale >= 1.0 { 2.0 * scale } else { 2.0 };
@@ -35,6 +36,7 @@ pub(super) fn compute_aa_cubic_weights(input_size: usize, output_size: usize) ->
     specs
 }
 
+#[cfg(feature = "all-models")]
 fn aa_cubic_filter(x: f32) -> f32 {
     let a = -0.5f32;
     let x = x.abs();
@@ -47,10 +49,12 @@ fn aa_cubic_filter(x: f32) -> f32 {
     }
 }
 
+#[cfg(feature = "all-models")]
 fn cubic_convolution1(x: f32, a: f32) -> f32 {
     ((a + 2.0) * x - (a + 3.0)) * x * x + 1.0
 }
 
+#[cfg(feature = "all-models")]
 fn cubic_convolution2(x: f32, a: f32) -> f32 {
     ((a * x - 5.0 * a) * x + 8.0 * a) * x - 4.0 * a
 }

@@ -1,5 +1,6 @@
+#[cfg(feature = "hf-hub")]
+use std::fs;
 use std::{
-    fs,
     fs::{File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -8,6 +9,7 @@ use std::{
 
 use anyhow::{Context, ensure};
 use fs2::FileExt;
+#[cfg(feature = "hf-hub")]
 use hf_hub::api::sync::ApiBuilder;
 
 use crate::{ModelAssetOptions, ModelFamily};
@@ -21,6 +23,7 @@ fn lock_path() -> PathBuf {
     std::env::temp_dir().join("ferrismind-lux3d-gpu-tests.lock")
 }
 
+#[cfg(feature = "hf-hub")]
 fn raw_model_lock_path(family: ModelFamily) -> PathBuf {
     std::env::temp_dir().join(format!(
         "ferrismind-lux3d-raw-model-{}.lock",
@@ -110,7 +113,14 @@ pub fn resolve_raw_model_dir_for_tests(family: ModelFamily) -> anyhow::Result<Pa
         return Ok(path);
     }
 
-    download_raw_model_dir_for_tests(family)
+    #[cfg(feature = "hf-hub")]
+    return download_raw_model_dir_for_tests(family);
+    #[cfg(not(feature = "hf-hub"))]
+    anyhow::bail!(
+        "{} is unset, and this build has no `hf-hub` feature to download the raw {} model",
+        raw_model_dir_env_var(family),
+        family
+    )
 }
 
 fn validate_raw_model_dir(family: ModelFamily, path: &Path) -> anyhow::Result<()> {
@@ -132,6 +142,7 @@ fn validate_raw_model_dir(family: ModelFamily, path: &Path) -> anyhow::Result<()
     Ok(())
 }
 
+#[cfg(feature = "hf-hub")]
 fn download_raw_model_dir_for_tests(family: ModelFamily) -> anyhow::Result<PathBuf> {
     // `LUX3D_RAW_MODEL_CACHE` keeps the raw-loader test models in the same
     // single store as the canonical packages (`LUX3D_MODEL_CACHE`), instead of
@@ -230,6 +241,7 @@ fn download_raw_model_dir_for_tests(family: ModelFamily) -> anyhow::Result<PathB
     Ok(raw_dir)
 }
 
+#[cfg(feature = "hf-hub")]
 fn official_raw_model_repo_id(family: ModelFamily) -> &'static str {
     match family {
         ModelFamily::Pi3 => "yyfz233/Pi3",
