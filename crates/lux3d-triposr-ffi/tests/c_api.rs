@@ -6,13 +6,41 @@
 //! `[1, 3, 512, 512]`); skipped, with the reason, when either is unset. On the
 //! iOS Simulator, pass them as `SIMCTL_CHILD_<name>` to `xcrun simctl spawn`.
 //! `LUX3D_TRIPOSR_PRECISION` is 0 (F32, default), 1 (F16) or 2 (auto).
+//! The end-to-end test needs the `wgpu` feature:
+//! `cargo test -p lux3d-triposr-ffi --features wgpu`.
 
 use std::ffi::{CStr, CString};
 use std::ptr;
 
+#[cfg(feature = "wgpu")]
 use candle_core::{DType, Device};
 use lux3d_triposr_ffi::*;
 
+fn last_error() -> String {
+    unsafe {
+        let message = lux3d_triposr_last_error();
+        if message.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(message).to_string_lossy().into_owned()
+        }
+    }
+}
+
+#[cfg(not(feature = "wgpu"))]
+#[test]
+fn open_without_wgpu_fails_with_the_reason() {
+    let dir = CString::new("/nonexistent").unwrap();
+    let handle = unsafe { lux3d_triposr_open(dir.as_ptr(), ptr::null()) };
+    assert!(handle.is_null());
+    assert!(
+        last_error().contains("without its `wgpu` feature"),
+        "{}",
+        last_error()
+    );
+}
+
+#[cfg(feature = "wgpu")]
 #[test]
 fn opens_runs_and_frees() {
     let (Some(package), Some(input)) = (
@@ -41,14 +69,6 @@ fn opens_runs_and_frees() {
         precision,
         per_stage: 1,
         attention_mib: 32,
-    };
-    let last_error = || unsafe {
-        let message = lux3d_triposr_last_error();
-        if message.is_null() {
-            String::new()
-        } else {
-            CStr::from_ptr(message).to_string_lossy().into_owned()
-        }
     };
     let handle = unsafe { lux3d_triposr_open(dir.as_ptr(), &options) };
     assert!(!handle.is_null(), "open failed: {}", last_error());
@@ -87,6 +107,20 @@ fn opens_runs_and_frees() {
         0
     );
     assert!(last_error().contains("exactly one"), "{}", last_error());
+
+    for resolution in [1, 513] {
+        let too_fine = Lux3dTripoSrInput {
+            image_path: ptr::null(),
+            image: image.as_ptr(),
+            resolution,
+        };
+        let mut rejected = std::mem::MaybeUninit::<Lux3dTripoSrOutput>::uninit();
+        assert_ne!(
+            unsafe { lux3d_triposr_run(handle, &too_fine, rejected.as_mut_ptr()) },
+            0
+        );
+        assert!(last_error().contains("2 to 512"), "{}", last_error());
+    }
 
     unsafe {
         lux3d_triposr_output_free(&mut output);

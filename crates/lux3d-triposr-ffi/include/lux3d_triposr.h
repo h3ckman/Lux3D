@@ -26,7 +26,7 @@ typedef struct Lux3dTripoSr Lux3dTripoSr;
 
 enum {
   LUX3D_TRIPOSR_PRECISION_F32 = 0,
-  // Fails at run time if the GPU lacks native 16-bit math (SHADER_F16).
+  // lux3d_triposr_open fails if the GPU lacks native 16-bit math (SHADER_F16).
   LUX3D_TRIPOSR_PRECISION_F16 = 1,
   // 16-bit where the GPU has native 16-bit math, else 32-bit.
   LUX3D_TRIPOSR_PRECISION_AUTO = 2,
@@ -45,7 +45,8 @@ typedef struct {
   // ...or the model's input: 1 x 3 x 512 x 512 floats, RGB in [0, 1], not
   // normalized, channels first (TripoSR's own input tensor). Set exactly one.
   const float *image;
-  // Marching-cubes grid size, for example 256. 0 returns the triplane only.
+  // Marching-cubes grid size, 2 to 512 (for example 256). 0 returns the
+  // triplane only.
   uint32_t resolution;
 } Lux3dTripoSrInput;
 
@@ -66,8 +67,8 @@ typedef struct {
 } Lux3dTripoSrOutput;
 
 // Opens a canonical TripoSR package directory (nothing is downloaded) and the
-// first wgpu adapter. Returns NULL on failure. options may be NULL (32-bit,
-// all stages kept, no attention cap).
+// first wgpu adapter, and checks the precision against it. Returns NULL on
+// failure. options may be NULL (32-bit, all stages kept, no attention cap).
 Lux3dTripoSr *lux3d_triposr_open(const char *package_dir, const Lux3dTripoSrOptions *options);
 
 // Runs TripoSR. Returns 0 and fills *output on success; non-zero on failure,

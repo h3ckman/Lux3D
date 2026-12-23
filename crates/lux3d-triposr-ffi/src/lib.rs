@@ -18,6 +18,9 @@ const ISO_LEVEL: f32 = 25.0;
 /// Points per decoder dispatch while meshing (the CLI's measured default).
 const QUERY_CHUNK: usize = 32768;
 const IMAGE_EDGE: usize = 512;
+/// Largest marching-cubes grid accepted (Sampo3D's bound): a 512³ density
+/// grid is 512 MiB of F32, and an allocation failure aborts the process.
+const MAX_RESOLUTION: u32 = 512;
 
 thread_local! {
     static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
@@ -131,6 +134,12 @@ pub unsafe extern "C" fn lux3d_triposr_open(
     options: *const Lux3dTripoSrOptions,
 ) -> *mut Lux3dTripoSr {
     guarded(ptr::null_mut(), || {
+        if !cfg!(feature = "wgpu") {
+            return Err(
+                "this library was built without its `wgpu` feature, so it has no GPU backend"
+                    .to_owned(),
+            );
+        }
         if package_dir.is_null() {
             return Err("package_dir is NULL".to_owned());
         }
@@ -174,6 +183,12 @@ unsafe fn free_raw<T>(ptr: *mut T, len: usize) {
 
 fn run(handle: &Lux3dTripoSr, input: &Lux3dTripoSrInput) -> Result<Lux3dTripoSrOutput, String> {
     let Lux3dTripoSr { pipeline, device } = handle;
+    if input.resolution == 1 || input.resolution > MAX_RESOLUTION {
+        return Err(format!(
+            "resolution must be 0 (triplane only) or 2 to {MAX_RESOLUTION}, not {}",
+            input.resolution
+        ));
+    }
     let err = |e: &dyn std::fmt::Display| e.to_string();
     let start = Instant::now();
     let image = match (input.image_path.is_null(), input.image.is_null()) {
@@ -229,6 +244,13 @@ fn run(handle: &Lux3dTripoSr, input: &Lux3dTripoSrInput) -> Result<Lux3dTripoSrO
         (mesh.vertices, mesh.vertex_colors, faces)
     };
     let mesh_seconds = start.elapsed().as_secs_f64();
+    if vertices.len() % 3 != 0 || faces.len() % 3 != 0 {
+        return Err(format!(
+            "mesh buffers aren't triples: {} vertex values, {} face indices",
+            vertices.len(),
+            faces.len()
+        ));
+    }
     if colors.len() != vertices.len() {
         return Err(format!(
             "{} color values for {} vertex values",

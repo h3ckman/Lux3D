@@ -6,6 +6,14 @@ members = [
     "crates/lux3d-server",
     "crates/lux3d-triposr-ffi",
 ]
+# Commands without `-p` or `--workspace` keep upstream's crates. The iOS
+# library builds with `-p lux3d-triposr-ffi --features wgpu`.
+default-members = [
+    "crates/lux3d-core",
+    "crates/lux3d-cli",
+    "crates/lux3d-server-core",
+    "crates/lux3d-server",
+]
 resolver = "2"
 
 [workspace.package]
