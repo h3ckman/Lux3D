@@ -908,7 +908,12 @@ fn resize_vit_position_embeddings_32(position_embeddings: &Tensor) -> CandleResu
         .to_dtype(DType::F32)?
         .flatten_all()?
         .to_vec1::<f32>()?;
-    let resized = resize_patch_pos_embed_bicubic(&patch, 14, 32, 32, 768);
+    // TripoSR pins transformers 4.35.0, whose ViT `interpolate_pos_encoding`
+    // passes `scale_factor = (32 + 0.1) / 14` rather than an output size, so
+    // PyTorch samples the 14x14 grid every 14 / 32.1 output pixels, not
+    // 14 / 32. Matching that moves the triplane ~2% closer to the reference.
+    let step = 14.0 / 32.1;
+    let resized = resize_patch_pos_embed_bicubic_steps(&patch, 14, 32, 32, 768, step, step);
     let resized = Tensor::from_vec(resized, (1, 32 * 32, 768), &Device::Cpu)?
         .to_dtype(dtype)?
         .to_device(device)?;
@@ -917,6 +922,7 @@ fn resize_vit_position_embeddings_32(position_embeddings: &Tensor) -> CandleResu
 
 /// HF `F.interpolate(..., mode="bicubic", align_corners=False)` on a square
 /// patch grid, shared with the TripoSG DINOv2 encoder.
+#[cfg(feature = "all-models")]
 pub(super) fn resize_patch_pos_embed_bicubic(
     flat: &[f32],
     source_hw: usize,
@@ -924,13 +930,36 @@ pub(super) fn resize_patch_pos_embed_bicubic(
     target_w: usize,
     dim: usize,
 ) -> Vec<f32> {
+    resize_patch_pos_embed_bicubic_steps(
+        flat,
+        source_hw,
+        target_h,
+        target_w,
+        dim,
+        source_hw as f32 / target_h as f32,
+        source_hw as f32 / target_w as f32,
+    )
+}
+
+/// [`resize_patch_pos_embed_bicubic`] with the source distance per output
+/// pixel given (`1 / scale_factor` when PyTorch is called with a scale
+/// factor instead of a size).
+fn resize_patch_pos_embed_bicubic_steps(
+    flat: &[f32],
+    source_hw: usize,
+    target_h: usize,
+    target_w: usize,
+    dim: usize,
+    step_y: f32,
+    step_x: f32,
+) -> Vec<f32> {
     let mut resized = vec![0f32; target_h * target_w * dim];
     for out_y in 0..target_h {
-        let src_y = ((out_y as f32 + 0.5) * source_hw as f32 / target_h as f32) - 0.5;
+        let src_y = ((out_y as f32 + 0.5) * step_y) - 0.5;
         let y_base = src_y.floor() as isize;
         let y_frac = src_y - y_base as f32;
         for out_x in 0..target_w {
-            let src_x = ((out_x as f32 + 0.5) * source_hw as f32 / target_w as f32) - 0.5;
+            let src_x = ((out_x as f32 + 0.5) * step_x) - 0.5;
             let x_base = src_x.floor() as isize;
             let x_frac = src_x - x_base as f32;
             for channel in 0..dim {
